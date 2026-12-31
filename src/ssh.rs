@@ -194,10 +194,11 @@ pub fn session<D: crate::net::Link>(iface: &mut Interface, dev: &mut D, sockets:
     tcp.abort(); // a previous session's socket
 
     // ---- TCP connect ----
-    sockets
-        .get_mut::<tcp::Socket>(tcp_h)
-        .connect(iface.context(), (IpAddress::Ipv4(t.ip), t.port), lport)
-        .expect("tcp connect");
+    if let Err(e) = sockets.get_mut::<tcp::Socket>(tcp_h).connect(iface.context(), (IpAddress::Ipv4(t.ip), t.port), lport) {
+        kprintln!("tcp: cannot connect to {} {}:{}: {:?}", t.name, t.ip, t.port, e); // no address of our own yet
+        unsafe { WHY = "no network, SSH needs one" };
+        return (false, false);
+    }
     // Peer liveness: keepalive every 15 s; unacknowledged data or keepalives abort the socket after 60 s.
     sockets.get_mut::<tcp::Socket>(tcp_h).set_keep_alive(Some(smoltcp::time::Duration::from_secs(15)));
     sockets.get_mut::<tcp::Socket>(tcp_h).set_timeout(Some(smoltcp::time::Duration::from_secs(60)));
