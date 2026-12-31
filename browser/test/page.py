@@ -20,6 +20,13 @@ URL = f"http://127.0.0.1:{srv.server_port}/nc110.html"
 LOOK = """() => { const d = new Uint32Array(document.querySelector('canvas').getContext('2d').getImageData(0, 0, 1024, 600).data.buffer);
   let h = 0; const s = new Set(); for (const p of d) { h = Math.imul(h ^ p, 16777619); s.add(p); } return [h, s.size]; }"""
 
+# The plasma changes little from one row to the next, except where one frame ends and another begins.
+TORN = """() => new Promise((done) => { const c = CanvasRenderingContext2D.prototype, put = c.putImageData, all = [];
+  c.putImageData = function (im, ...a) { const d = im.data, rows = [];
+    for (let y = 60; y < 600; y++) { let s = 0; for (let x = 0; x < 4096; x += 32) for (let k = 0; k < 3; k++) s += Math.abs(d[y * 4096 + x + k] - d[y * 4096 - 4096 + x + k]); rows.push(s); }
+    all.push(Math.max(...rows) / [...rows].sort((a, b) => a - b)[270]); return put.call(this, im, ...a); };
+  setTimeout(() => { c.putImageData = put; done([all.filter((r) => r > 4).length, all.length, Math.max(...all)]); }, 4000); })"""
+
 
 def check(p, kind):
     phone = kind == "phone"
@@ -33,6 +40,8 @@ def check(p, kind):
         g.add_init_script("const W = Worker; self.boots = 0; self.Worker = class extends W { constructor(...a) { super(...a); boots++; } }")
         g.goto(URL)
         look = lambda: g.evaluate(LOOK)
+        g.evaluate('''() => { const t = setInterval(() => document.querySelector('canvas').dispatchEvent(
+          new PointerEvent('pointermove', { clientX: 300 + Math.random() * 50, clientY: 200 })), 5); setTimeout(() => clearInterval(t), 1500); }''')  # from the start
 
         def until(what, ok, secs=15):
             end = time.time() + secs
@@ -56,6 +65,8 @@ def check(p, kind):
         press("Space")
         time.sleep(3)
         g.locator("canvas").screenshot(path=OUT / f"{kind}-plasma.png")
+        torn = g.evaluate(TORN)
+        assert torn[0] <= torn[1] * .05, f"{kind}: {torn[0]} of {torn[1]} pictures are half one frame, half the next"
         press("Escape")
         until("back home", lambda s: s[1] < 60)
         press("KeyZ")  # the demo switches to its own text size and back: the pointer must follow
@@ -108,6 +119,11 @@ def check(p, kind):
             assert g.evaluate("held.size") == 1
             g.evaluate("dispatchEvent(new Event('blur'))")
             assert g.evaluate("held.size") == 0
+            g.mouse.down()
+            assert g.evaluate("mouse[2]") == 1
+            g.evaluate("dispatchEvent(new Event('blur'))")
+            assert g.evaluate("mouse[2]") == 0
+            g.mouse.up()
             g.keyboard.up("ShiftLeft")
         assert not errors, errors
         print(f"{kind:9} ok: home screen {boot:.1f} s after opening; tunnel drawn {frames:.0f} times/s; {speed} | after restart: {idle}")

@@ -29,6 +29,8 @@ pub struct Machine {
     // time: tsc = base + (icount - icount0) * per_instr
     tsc_base: u64,
     icount0: u64,
+    clock_read: u64, // instruction count at the last RDTSC, and how many came close together before it
+    clock_spins: u32,
     pub ticks_per_instr: u64,
     // PCI
     pci_addr: u32,
@@ -80,7 +82,7 @@ impl Machine {
         Machine {
             ram: vec![0; RAM_LEN], fb: vec![0; FB_LEN], reset: false, serial: Vec::new(), rtc: 0, random,
             noise: vec![0; 4096], noise_at: 4096, unknown: Vec::new(),
-            tsc_base: 0, icount0: 0, ticks_per_instr: 8,
+            tsc_base: 0, icount0: 0, clock_read: 0, clock_spins: 0, ticks_per_instr: 8,
             pci_addr: 0, lpc, vga, nic_cfg, vbe_index: 0, vbe: [0; 16],
             kbd_cmd: 0x61, pending: 0, queue: VecDeque::new(), mouse_on: false, mouse_rate_next: false, mouse_rates: [0; 3], mouse_id: 0,
             pit_count: 0, pit_hi: false, port61: 0, pit_start: 0, apic: [0; 0x40], apic_start: 0,
@@ -112,7 +114,18 @@ impl Machine {
         }
         self.tsc_base += self.noise[self.noise_at] as u64;
         self.noise_at += 1;
+        self.clock_spins = if self.clock_just_read(icount) { self.clock_spins + 1 } else { 0 };
+        self.clock_read = icount;
         self.tsc_at(icount)
+    }
+
+    fn clock_just_read(&self, icount: u64) -> bool {
+        icount - self.clock_read < 4000 // measured: up to 2000 while it waits, millions while it draws
+    }
+
+    /// Is the program just reading the clock over and over? The kernel does so between two frames.
+    pub fn waiting(&self, icount: u64) -> bool {
+        self.clock_spins > 3 && self.clock_just_read(icount)
     }
 
     /// TSC value at which the armed, unmasked APIC timer fires.

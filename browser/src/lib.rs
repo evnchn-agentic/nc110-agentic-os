@@ -200,6 +200,13 @@ mod web {
         cpu().m.mouse(dx, dy, buttons as u8) as i32
     }
 
+    /// 1 = the program is waiting for time to pass, so it is not in the middle of drawing.
+    #[no_mangle]
+    pub extern "C" fn waiting() -> i32 {
+        let c = cpu();
+        c.m.waiting(c.icount) as i32
+    }
+
     #[no_mangle]
     pub extern "C" fn screen_on() -> i32 {
         cpu().m.screen_on() as i32

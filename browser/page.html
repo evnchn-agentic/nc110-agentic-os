@@ -48,7 +48,7 @@
 let x, message = '', t0, last, ticks = 4, speed = 0, sent = 0, count = 0, countAt = 0, timer, running = false;
 // Where the kernel keeps its pointer (in 1/6 columns and 1/12 rows) and its number of columns and rows; build.py fills this in.
 const [PX, PY, COLS, ROWS] = %SYMBOLS%;
-let pointer, moved = 0, moves = [];
+let pointer, moved = -1000, moves = [];
 const pool = [new ArrayBuffer(1024 * 600 * 4), new ArrayBuffer(1024 * 600 * 4)];
 const soon = new MessageChannel();
 soon.port1.onmessage = () => tick();
@@ -83,7 +83,8 @@ function tick() {
     postMessage({ rate: count / (now - countAt) * 1000 });
     [count, countAt] = [0, now];
   }
-  if (now - sent >= 15 && pool.length) {
+  // Between two frames if possible, so that no picture is half old and half new.
+  if (pool.length && (now - sent > 100 || now - sent >= 15 && (r === 1 || x.waiting()))) {
     const p = x.screen_on() && x.screen();
     if (p) {
       const frame = pool.pop();
@@ -185,7 +186,12 @@ function send(code, up) {
   worker?.postMessage({ key: [CODES[code] | (up ? 0x80 : 0)] });
   document.querySelector(`[data-code="${code}"]`)?.classList.toggle('down', !up);
 }
-const releaseAll = () => [...held].forEach((code) => send(code, true)); // the browser will not report these key-ups
+let mouse = [0.5, 0.5, 0];
+const point = (u, v, buttons) => worker?.postMessage({ mouse: mouse = [u, v, buttons] });
+function releaseAll() { // the browser will not report these being let go
+  [...held].forEach((code) => send(code, true));
+  if (mouse[2]) point(mouse[0], mouse[1], 0);
+}
 
 for (const type of ['keydown', 'keyup']) addEventListener(type, (e) => {
   const up = type === 'keyup';
@@ -205,7 +211,7 @@ $('deck').addEventListener('click', (e) => {
 for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel']) screen_.addEventListener(type, (e) => {
   if (type === 'pointerdown') try { screen_.setPointerCapture(e.pointerId); } catch {} // so a release outside is seen too
   const r = screen_.getBoundingClientRect(), part = (v) => Math.min(Math.max(v, 0), 0.9999);
-  worker?.postMessage({ mouse: [part((e.clientX - r.left) / r.width), part((e.clientY - r.top) / r.height), e.buttons & 7] });
+  point(part((e.clientX - r.left) / r.width), part((e.clientY - r.top) / r.height), e.buttons & 7);
 });
 document.addEventListener('visibilitychange', () => worker?.postMessage({ on: !document.hidden }));
 
