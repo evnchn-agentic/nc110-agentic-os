@@ -67,6 +67,11 @@ python3 tools/demo-q35-shot.py out.png target/x86_64-unknown-none/release/nc110-
 On the netbook it boots from GRUB as a multiboot kernel; see `tools/nc110-install-agentos.sh`. Keys, WiFi passwords and
 the WireGuard configuration are never in this repository: they live outside it and reach the netbook as boot modules.
 
+### In a browser
+
+`browser/` holds a small x86-64 emulator (Rust, compiled to WebAssembly) that boots this kernel inside a web page:
+home screen, graphics, demo and mouse work, WiFi and SSH have no network there. See [browser/README.md](browser/README.md).
+
 ## Status
 
 A working demo, not a general-purpose OS. Expect hardware-specific code (this one netbook) and rough edges.

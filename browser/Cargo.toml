@@ -1,0 +1,20 @@
+[package]
+name = "nc110-browser"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A small x86-64 PC emulator that runs exactly one operating system: the NC110 agentic OS"
+
+[workspace]
+
+[features]
+test = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+codegen-units = 1
