@@ -66,6 +66,7 @@ def check(p, kind):
         time.sleep(3)
         g.locator("canvas").screenshot(path=OUT / f"{kind}-plasma.png")
         torn = g.evaluate(TORN)
+        assert torn[1] > 10, f"{kind}: only {torn[1]} pictures in 4 s"
         assert torn[0] <= torn[1] * .05, f"{kind}: {torn[0]} of {torn[1]} pictures are half one frame, half the next"
         press("Escape")
         until("back home", lambda s: s[1] < 60)
