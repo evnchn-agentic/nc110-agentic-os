@@ -8,6 +8,13 @@ rustup target add wasm32-unknown-unknown
 python3 browser/build.py            # after building the kernel as in the main README -> browser/build/nc110.html
 ```
 
+For a page that others will open, build the kernel without the paths of your home directory in it:
+
+```
+NC110_BUILD=$(git rev-parse --short HEAD) cargo --config "target.x86_64-unknown-none.rustflags=[\"--remap-path-prefix=$HOME=~\"]" \
+  build --release --features attended
+```
+
 ## How it works
 
 - `src/cpu.rs`: the interpreter. The kernel is built without floating point or SSE, so about 200 integer instructions are enough.
@@ -34,6 +41,7 @@ python3 test/fuzz.py $K                                       # every instructio
 python3 test/fuzz.py $K 40 1 "node test/loops.mjs fuzz $W"    # the same for compiled loops
 node test/loops.mjs run $W build/kernel.bin                   # a whole session, compiled against interpreted
 python3 test/screens.py $K build/kernel.bin                   # screens and animations, against QEMU
+python3 test/keys.py $K build/kernel.bin                      # every menu key without a network, here and in QEMU
 python3 test/page.py                                          # the page in Chromium, Firefox, WebKit and an iPhone profile
 ```
 

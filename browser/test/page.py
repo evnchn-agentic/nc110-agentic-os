@@ -102,8 +102,11 @@ def check(p, kind):
             press("KeyZ")
         time.sleep(.7)
         tap = g.touchscreen.tap if phone else g.mouse.click
-        tap(*at(30, 17))  # "graphics" in the on-screen menu
-        until("menu click", lambda s: s[1] > 60)
+        tap(*at(6, 17))  # "SSH" in the on-screen menu: there is no network, and the menu must survive that
+        time.sleep(1)
+        g.locator("canvas").screenshot(path=OUT / f"{kind}-ssh.png")
+        tap(*at(30, 17))  # "graphics"
+        until("graphics after SSH without a network", lambda s: s[1] > 60)
         press("Escape")
         time.sleep(.5)
         assert g.evaluate("boots") == 1
