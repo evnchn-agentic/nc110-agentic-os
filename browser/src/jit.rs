@@ -21,7 +21,8 @@ pub struct Layout {
     pub rip: u32,
 }
 
-// locals: 0 = instruction limit; 1 = the Cpu (unused, see `Cpu::hot`); 2..=17 registers; then the rest of the CPU state and scratch
+// locals: 0 = instruction limit; 1 = the Cpu, for slow accesses; 2..=17 registers; then the rest of the CPU state and scratch
+const CPU: u32 = 1;
 const R: u32 = 2;
 const FR: u32 = 18;
 const FO: u32 = 19;
@@ -185,6 +186,7 @@ impl Code {
         self.sync_icount(y);
         self.get(T);
         self.c32(sz as i32);
+        self.get(CPU);
         self.o(&[0x10, 0, END]);
     }
     /// Store local V at address T.
@@ -213,6 +215,7 @@ impl Code {
         self.get(T);
         self.c32(sz as i32);
         self.get(V);
+        self.get(CPU);
         self.o(&[0x10, 1, END, END]);
     }
     fn sync_icount(&mut self, y: &Layout) {
@@ -553,8 +556,8 @@ pub fn compile(ops: &[Op], head: (u32, usize), find: impl Fn(u32) -> Option<usiz
         m.u(s.0.len() as u64);
         m.o(&s.0);
     };
-    // types: 0 load (i64 i32) -> i64, 1 store (i64 i32 i64), 2 the loop itself (i64 i32)
-    section(1, &|s| s.o(&[3, 0x60, 2, I64, I32, 1, I64, 0x60, 3, I64, I32, I64, 0, 0x60, 2, I64, I32, 0]));
+    // types: 0 load (i64 i32 i32) -> i64, 1 store (i64 i32 i64 i32), 2 the loop itself (i64 i32)
+    section(1, &|s| s.o(&[3, 0x60, 3, I64, I32, I32, 1, I64, 0x60, 4, I64, I32, I64, I32, 0, 0x60, 2, I64, I32, 0]));
     section(2, &|s| {
         s.o(&[3]);
         s.o(b"\x01e\x01l\x00\x00");

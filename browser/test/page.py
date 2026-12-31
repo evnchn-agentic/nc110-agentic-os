@@ -30,6 +30,7 @@ def check(p, kind):
         g.on("pageerror", lambda e: errors.append(str(e)))
         g.on("console", lambda m: m.type == "error" and errors.append(m.text))
         t0 = time.time()
+        g.add_init_script("const W = Worker; self.boots = 0; self.Worker = class extends W { constructor(...a) { super(...a); boots++; } }")
         g.goto(URL)
         look = lambda: g.evaluate(LOOK)
 
@@ -57,6 +58,8 @@ def check(p, kind):
         g.locator("canvas").screenshot(path=OUT / f"{kind}-plasma.png")
         press("Escape")
         until("back home", lambda s: s[1] < 60)
+        press("KeyZ")  # the demo switches to its own text size and back: the pointer must follow
+        time.sleep(.7)
         press("KeyD")
         time.sleep(1.5)
         before = look()
@@ -82,17 +85,30 @@ def check(p, kind):
         g.locator("canvas").screenshot(path=OUT / f"{kind}-demo.png")
         assert look() != before
         press("Escape")
+        for _ in range(2):  # three sizes: back to the first
+            time.sleep(.7)
+            press("KeyZ")
         time.sleep(.7)
         tap = g.touchscreen.tap if phone else g.mouse.click
         tap(*at(30, 17))  # "graphics" in the on-screen menu
         until("menu click", lambda s: s[1] > 60)
         press("Escape")
         time.sleep(.5)
+        assert g.evaluate("boots") == 1
         press("KeyR")
-        time.sleep(.3)
-        until("restarted", lambda s: s[1] > 3)
+        g.wait_for_function("boots === 2")
+        until("home after the restart", lambda s: s[1] > 3)  # the page cleared the old picture
         time.sleep(2)
         idle = g.inner_text("#speed")
+        press("KeyG")
+        until("a key after the restart", lambda s: s[1] > 60)
+        press("Escape")
+        if not phone:  # a key held while the window loses focus is released
+            g.keyboard.down("ShiftLeft")
+            assert g.evaluate("held.size") == 1
+            g.evaluate("dispatchEvent(new Event('blur'))")
+            assert g.evaluate("held.size") == 0
+            g.keyboard.up("ShiftLeft")
         assert not errors, errors
         print(f"{kind:9} ok: home screen {boot:.1f} s after opening; tunnel drawn {frames:.0f} times/s; {speed} | after restart: {idle}")
     finally:

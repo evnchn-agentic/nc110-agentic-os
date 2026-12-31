@@ -25,10 +25,10 @@ function machine(jit) {
         b[i] = Number(seed >> 56n);
       }
     },
-    host_compile(p, n, head) {
-      if (!jit) return;
+    host_compile(p, n) {
+      if (!jit) return 0;
       m.loops++;
-      x.loop_ready(head, add(new Uint8Array(x.memory.buffer, p, n).slice()));
+      return add(new Uint8Array(x.memory.buffer, p, n).slice());
     },
   };
   m.x = x = new WebAssembly.Instance(program, { env }).exports;

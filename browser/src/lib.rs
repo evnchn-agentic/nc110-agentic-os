@@ -56,7 +56,7 @@ pub fn boot(kernel: &[u8], cmdline: &str, random: fn(&mut [u8])) -> Result<Cpu, 
     Ok(c)
 }
 
-/// Run until the guest clock reaches `until` (TSC ticks), executing at most `budget` instructions.
+/// Run until the guest clock reaches `until` (TSC ticks), executing about `budget` instructions (it stops at the end of a block or loop pass).
 /// Budget = more to do now; Halt = asleep past `until`.
 pub fn advance(c: &mut Cpu, until: u64, budget: u64) -> Exit {
     let stop = c.icount + budget;
@@ -109,19 +109,25 @@ mod web {
     }
 
     /// Memory accesses of compiled loops that are neither RAM nor screen writes.
+    ///
+    /// # Safety
+    /// `c` is the pointer `Cpu::hot` gave to the loop; `hot` does not touch the Cpu until the loop returns.
     #[no_mangle]
-    pub extern "C" fn slow_load(a: u64, sz: i32) -> u64 {
-        cpu().ld(a, sz as u8)
+    pub unsafe extern "C" fn slow_load(a: u64, sz: i32, c: *mut Cpu) -> u64 {
+        (*c).ld(a, sz as u8)
     }
 
+    /// # Safety
+    /// As `slow_load`.
     #[no_mangle]
-    pub extern "C" fn slow_store(a: u64, sz: i32, v: u64) {
-        cpu().st(a, sz as u8, v);
+    pub unsafe extern "C" fn slow_store(a: u64, sz: i32, v: u64, c: *mut Cpu) {
+        (*c).st(a, sz as u8, v);
     }
 
+    /// 4 bytes of guest memory.
     #[no_mangle]
-    pub extern "C" fn loop_ready(head: usize, slot: u32) {
-        cpu().loop_ready(head, slot);
+    pub extern "C" fn peek(a: usize) -> u32 {
+        cpu().m.ram.get(a..a + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()))
     }
 
     /// Room for the kernel image; the page writes it there.
@@ -266,9 +272,7 @@ mod web {
 
         #[no_mangle]
         pub extern "C" fn test_run(slot: u32) {
-            let c = cpu();
-            c.loop_ready(1, slot);
-            c.hot(1, 0, 0);
+            cpu().run_loop(slot);
         }
 
         /// The result of the case, in `message`.

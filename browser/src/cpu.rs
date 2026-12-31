@@ -102,8 +102,8 @@ const HOT: u16 = 300;
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
 extern "C" {
-    /// The page compiles the module and answers later with `loop_ready(head, slot)`.
-    fn host_compile(code: *const u8, len: usize, head: u32);
+    /// Compiles the module; returns the function table slot it put `f` in.
+    fn host_compile(code: *const u8, len: usize) -> u32;
 }
 
 #[inline(always)]
@@ -526,10 +526,10 @@ impl Cpu {
     /// A backward jump to `rip` (block `i`): run its compiled loop if there is one. True = state moved on.
     #[cfg(target_arch = "wasm32")]
     #[inline(always)]
-    pub fn hot(&mut self, i: usize, rip: u64, until: u64) -> bool {
+    fn hot(&mut self, i: usize, rip: u64, until: u64) -> bool {
         let slot = self.jit[i];
         if slot != 0 {
-            // it gets `self` so that the compiler knows this call changes it
+            // The loop changes this Cpu through the pointer, and hands the pointer on to `slow_load` and `slow_store`.
             let f: extern "C" fn(u64, *mut Cpu) = unsafe { core::mem::transmute(slot as usize) };
             f(until, self);
             return true;
@@ -538,15 +538,18 @@ impl Cpu {
             self.heat[i] += 1;
             if self.heat[i] == HOT {
                 if let Some(code) = self.compile(rip as u32, false) {
-                    unsafe { host_compile(code.as_ptr(), code.len(), i as u32) };
+                    self.jit[i] = unsafe { host_compile(code.as_ptr(), code.len()) };
                 }
             }
         }
         false
     }
 
-    pub fn loop_ready(&mut self, head: usize, slot: u32) {
-        self.jit[head] = slot;
+    /// Tests: run the loop in table slot `slot` once.
+    #[cfg(all(feature = "test", target_arch = "wasm32"))]
+    pub fn run_loop(&mut self, slot: u32) {
+        self.jit[1] = slot;
+        self.hot(1, 0, 0);
     }
 
     fn bad(&self, p: u64) -> Op {

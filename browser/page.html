@@ -45,9 +45,10 @@
   <pre id="log" hidden></pre>
 </main>
 <script type="text/plain" id="worker">
-let x, message = '', t0, last, ticks = 4, speed = 0, sent = 0, count = 0, countAt = 0, timer, running = false, log = '';
-// The kernel counts its pointer in 1/6 columns and 1/12 rows, starts at (240, 144), and prints how many of each it has.
-let pointer = [240, 144], cells = [85, 25], moves = [];
+let x, message = '', t0, last, ticks = 4, speed = 0, sent = 0, count = 0, countAt = 0, timer, running = false;
+// Where the kernel keeps its pointer (in 1/6 columns and 1/12 rows) and its number of columns and rows; build.py fills this in.
+const [PX, PY, COLS, ROWS] = %SYMBOLS%;
+let pointer, moved = 0, moves = [];
 const pool = [new ArrayBuffer(1024 * 600 * 4), new ArrayBuffer(1024 * 600 * 4)];
 const soon = new MessageChannel();
 soon.port1.onmessage = () => tick();
@@ -59,15 +60,11 @@ function tick() {
   if (now - last > 500) t0 += now - last; // the tab or the computer slept: so did the netbook
   const start = now, before = x.instructions(), until = now - t0 + 10;
   x.sync(now - t0, Date.now() / 1000 - new Date().getTimezoneOffset() * 60, ticks);
-  if (x.take_serial()) {
-    const new_ = text(), size = [...new_.matchAll(/(?:console:|text size) (\d+)x(\d+)/g)].pop();
-    log += new_;
-    if (size) cells = [+size[1], +size[2]];
-  }
+  if (now - moved > 300) pointer = [x.peek(PX), x.peek(PY)]; // earlier moves have arrived by now
   while (moves.length) {
-    const [u, v, buttons] = moves[0], to = [Math.floor(u * cells[0] * 6), Math.floor(v * cells[1] * 12)];
+    const [u, v, buttons] = moves[0], to = [Math.floor(u * x.peek(COLS) * 6), Math.floor(v * x.peek(ROWS) * 12)];
     if (!x.mouse(to[0] - pointer[0], pointer[1] - to[1], buttons)) break;
-    pointer = to;
+    [pointer, moved] = [to, now];
     moves.shift();
   }
   let r;
@@ -99,7 +96,7 @@ function tick() {
     running = false;
     const why = text();
     x.take_serial();
-    return postMessage(r === 2 ? { reset: true } : { stopped: why, log: log + text() });
+    return postMessage(r === 2 ? { reset: true } : { stopped: why, log: text() });
   }
   const ahead = x.guest_ms() - (now - t0);
   if (r === 1 || ahead > 1) timer = setTimeout(tick, Math.max(1, ahead - 1)); else soon.port2.postMessage(0);
@@ -123,12 +120,12 @@ onmessage = ({ data }) => {
   if (data.wasm) {
     const env = {
       host_random: (p, n) => crypto.getRandomValues(new Uint8Array(x.memory.buffer, p, n)),
-      host_compile(p, n, head) {
+      host_compile(p, n) {
         const code = new Uint8Array(x.memory.buffer, p, n).slice(), table = x.__indirect_function_table;
         const f = new WebAssembly.Instance(new WebAssembly.Module(code), { e: { m: x.memory, l: x.slow_load, s: x.slow_store } }).exports.f;
         const slot = table.grow(1);
         table.set(slot, f);
-        x.loop_ready(head, slot);
+        return slot;
       },
     };
     x = new WebAssembly.Instance(new WebAssembly.Module(data.wasm), { env }).exports;
@@ -154,6 +151,7 @@ function fail(why, log = '') {
 function boot() {
   worker?.terminate();
   frame = null;
+  ctx.clearRect(0, 0, 1024, 600);
   worker = new Worker(url);
   worker.onerror = (e) => fail(e.message || 'this browser could not run it');
   worker.onmessage = ({ data }) => {
@@ -181,23 +179,31 @@ const CODES = { Escape: 1, Minus: 12, Equal: 13, Backspace: 14, BracketLeft: 26,
   ArrowUp: 0x148, ArrowDown: 0x150, ArrowLeft: 0x14B, ArrowRight: 0x14D, Home: 0x147, End: 0x14F, PageUp: 0x149, PageDown: 0x151, Delete: 0x153 };
 '1234567890'.split('').forEach((c, i) => CODES['Digit' + c] = 2 + i);
 [['QWERTYUIOP', 16], ['ASDFGHJKL', 30], ['ZXCVBNM', 44]].forEach(([row, at]) => [...row].forEach((c, i) => CODES['Key' + c] = at + i));
-const send = (code, up) => worker?.postMessage({ key: [CODES[code] | (up ? 0x80 : 0)] });
-const deckKey = (code) => document.querySelector(`[data-code="${code}"]`);
+const held = new Set();
+function send(code, up) {
+  if (up) held.delete(code); else held.add(code);
+  worker?.postMessage({ key: [CODES[code] | (up ? 0x80 : 0)] });
+  document.querySelector(`[data-code="${code}"]`)?.classList.toggle('down', !up);
+}
+const releaseAll = () => [...held].forEach((code) => send(code, true)); // the browser will not report these key-ups
 
 for (const type of ['keydown', 'keyup']) addEventListener(type, (e) => {
   const up = type === 'keyup';
+  if (!up && e.metaKey) releaseAll();
   if (!CODES[e.code] || !up && (e.metaKey || e.ctrlKey || e.altKey)) return; // the browser's own shortcuts stay the browser's
-  if (['Enter', 'Space'].includes(e.code) && e.target.closest('a, button')) return;
+  if (up && !held.has(e.code)) return;
+  if (!up && ['Enter', 'Space'].includes(e.code) && e.target.closest('a, button')) return;
   e.preventDefault();
   send(e.code, up);
-  deckKey(e.code)?.classList.toggle('down', !up);
 });
+addEventListener('blur', releaseAll);
 $('deck').addEventListener('click', (e) => {
   const code = e.target.closest('button')?.dataset.code;
   if (code) { send(code); send(code, true); }
 });
 
-for (const type of ['pointermove', 'pointerdown', 'pointerup']) screen_.addEventListener(type, (e) => {
+for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel']) screen_.addEventListener(type, (e) => {
+  if (type === 'pointerdown') try { screen_.setPointerCapture(e.pointerId); } catch {} // so a release outside is seen too
   const r = screen_.getBoundingClientRect(), part = (v) => Math.min(Math.max(v, 0), 0.9999);
   worker?.postMessage({ mouse: [part((e.clientX - r.left) / r.width), part((e.clientY - r.top) / r.height), e.buttons & 7] });
 });
