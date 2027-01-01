@@ -23,6 +23,7 @@
   p { max-width: 68ch; margin: 18px 0 0 } p + p { margin-top: 10px }
   #speed { color: var(--soft) } a { color: #0b4fae }
   pre { background: var(--shell); color: var(--legend); padding: 14px; border-radius: 6px; overflow: auto; max-height: 40vh; font-size: 13px }
+  details { margin-top: 10px } summary { cursor: pointer } details pre { white-space: pre-wrap; overflow-wrap: anywhere }
   @media (max-width: 560px) { .deck { display: grid; grid-template-columns: 1fr 1fr } [data-code=Escape] { grid-column: 1 / -1 } }
 </style>
 <main>
@@ -39,9 +40,10 @@
   </div>
   <p id="speed" role="status">Starting…</p>
   <p>These keys work on your keyboard too. The screen takes a mouse or a finger: tap the menu, draw in the demo, bend the graphics.</p>
-  <p>This is the kernel the netbook boots, with the WiFi card’s firmware left out. The page supplies the rest of the PC: processor, screen,
-    keyboard, trackpad and clock. No network is connected, so WiFi and SSH find nothing here.</p>
+  <p>Built from the same source as the netbook’s kernel, with newer fixes the netbook has not had yet, and with the WiFi card’s firmware
+    left out. The page supplies the rest of the PC: processor, screen, keyboard, trackpad and clock. No network is connected, so WiFi and SSH find nothing here.</p>
   <p><a href="https://github.com/evnchn-agentic/nc110-agentic-os">Source code and licences on GitHub</a></p>
+  <details><summary>Third-party licences</summary><pre tabindex="0">%NOTICES%</pre></details>
   <pre id="log" hidden></pre>
 </main>
 <script type="text/plain" id="worker">
@@ -142,12 +144,30 @@ onmessage = ({ data }) => {
 const $ = (id) => document.getElementById(id), screen_ = $('screen'), ctx = screen_.getContext('2d');
 const unpack = (b64) => new Response(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 const url = URL.createObjectURL(new Blob([$('worker').textContent], { type: 'text/javascript' }));
-let worker, files, frame;
+let worker, files, frame, pauseAfter = 180e3, pauseTimer, paused = false;
 
 function fail(why, log = '') {
+  clearTimeout(pauseTimer);
+  if (worker) worker.onmessage = null;
+  worker = worker?.terminate();
   $('speed').textContent = `The machine stopped: ${why}. Reload the page to start it again.`;
   $('log').textContent = log;
   $('log').hidden = !log;
+}
+const run = () => worker?.postMessage({ on: !document.hidden && !paused });
+// Left alone, the kernel shows its graphics and never stops, which drains a phone: pause the machine when nobody is there.
+function present(resume) {
+  if (!worker || paused && !resume) return;
+  clearTimeout(pauseTimer);
+  if (!document.hidden) pauseTimer = setTimeout(() => {
+    paused = true;
+    run();
+    $('speed').textContent = 'Paused after 3 minutes without input, to save power. Press a key, tap or click to go on.';
+  }, pauseAfter);
+  if (paused) {
+    paused = false;
+    run();
+  }
 }
 function boot() {
   worker?.terminate();
@@ -160,18 +180,19 @@ function boot() {
       if (!frame) requestAnimationFrame(() => {
         if (!frame) return;
         ctx.putImageData(new ImageData(new Uint8ClampedArray(frame), 1024, 600), 0, 0);
-        worker.postMessage({ frame }, [frame]);
+        worker?.postMessage({ frame }, [frame]);
         frame = null;
       });
       else worker.postMessage({ frame }, [frame]); // not drawn yet: the newer one replaces it
       frame = data.frame;
     }
-    if (data.rate !== undefined) $('speed').textContent = data.rate < 2e7 ? 'Idle: the processor is asleep between keys.'
+    if (data.rate !== undefined && !paused) $('speed').textContent = data.rate < 2e7 ? 'Idle: the processor is asleep between keys.'
       : `This tab is running ${Math.round(data.rate / 1e6)} million x86 instructions a second.`;
     if (data.reset) boot();
     if (data.stopped) fail(data.stopped, data.log);
   };
-  worker.postMessage({ ...files, start: !document.hidden });
+  worker.postMessage({ ...files, start: !document.hidden && !paused });
+  present();
 }
 
 // PC scancodes, set 1; 0x100 = with the E0 prefix
@@ -198,11 +219,16 @@ for (const type of ['keydown', 'keyup']) addEventListener(type, (e) => {
   if (!up && e.metaKey) releaseAll();
   if (!CODES[e.code] || !up && (e.metaKey || e.ctrlKey || e.altKey)) return; // the browser's own shortcuts stay the browser's
   if (up && !held.has(e.code)) return;
-  if (!up && ['Enter', 'Space'].includes(e.code) && e.target.closest('a, button')) return;
+  if (!up && e.target.closest(['Enter', 'Space'].includes(e.code) ? 'a, button, summary, pre' : 'pre')) return;
   e.preventDefault();
   send(e.code, up);
 });
 addEventListener('blur', releaseAll);
+for (const type of ['keydown', 'pointerdown', 'click']) addEventListener(type, () => present(true), true);
+addEventListener('pointermove', () => present());
+addEventListener('click', (e) => { // after a mouse or a finger, Space belongs to the machine again; after the keyboard, the focus stays
+  if (e.detail) e.target.closest('button, summary')?.blur();
+});
 $('deck').addEventListener('click', (e) => {
   const code = e.target.closest('button')?.dataset.code;
   if (code) { send(code); send(code, true); }
@@ -213,7 +239,10 @@ for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel'])
   const r = screen_.getBoundingClientRect(), part = (v) => Math.min(Math.max(v, 0), 0.9999);
   point(part((e.clientX - r.left) / r.width), part((e.clientY - r.top) / r.height), e.buttons & 7);
 });
-document.addEventListener('visibilitychange', () => worker?.postMessage({ on: !document.hidden }));
+document.addEventListener('visibilitychange', () => {
+  run();
+  present();
+});
 
 if (!self.DecompressionStream) fail('this browser is too old (it needs DecompressionStream, in every major browser since 2023)');
 else Promise.all([unpack('%WASM%'), unpack('%KERNEL%')]).then(([wasm, kernel]) => { files = { wasm, kernel }; boot(); }, (e) => fail(e.message));

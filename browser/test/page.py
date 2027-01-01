@@ -129,6 +129,58 @@ def check(p, kind):
             assert g.evaluate("mouse[2]") == 0
             g.mouse.up()
             g.keyboard.up("ShiftLeft")
+        if not phone:  # a clicked button gives Space back to the machine, one reached with the keyboard keeps it
+            g.evaluate("""() => { self.sent = []; const post = worker.postMessage; worker.postMessage = function (m, ...a) { if (m.key) sent.push(m.key[0]); return post.call(this, m, ...a); }; }""")
+            g.click("[data-code=KeyG]")
+            g.keyboard.press("Space")
+            assert g.evaluate("sent.splice(0)") == [34, 162, 57, 185], f"{kind}: Space after a click on Graphics is not Space"
+            g.focus("[data-code=KeyZ]")
+            g.keyboard.press("Space")
+            assert g.evaluate("sent.splice(0)") == [44, 172], f"{kind}: Space on a focused button does not press it"
+            assert g.evaluate("document.activeElement.dataset.code") == "KeyZ", f"{kind}: the keyboard lost its place"
+            g.evaluate("document.activeElement.blur()")
+        # left alone with the graphics running, the machine pauses, and only a key, a tap or a click wakes it
+        pictures = """() => new Promise((done) => { const c = CanvasRenderingContext2D.prototype, put = c.putImageData; let n = 0;
+          c.putImageData = function (...a) { n++; return put.apply(this, a); }; setTimeout(() => { c.putImageData = put; done(n); }, 1500); })"""
+        g.evaluate("pauseAfter = 1500")
+        press("KeyG")
+        time.sleep(2.5)
+        assert "Paused" in g.inner_text("#speed"), f"{kind}: still running without input: {g.inner_text('#speed')}"
+        for wake in (lambda: press("Space"), lambda: tap(*at(40, 12)), lambda: g.evaluate("document.querySelector('h1').click()")):
+            wake()
+            time.sleep(.5)
+            assert "Paused" not in g.inner_text("#speed"), f"{kind}: did not go on"
+            assert g.evaluate(pictures) > 3, f"{kind}: no pictures after going on"
+            time.sleep(1)
+            assert "Paused" in g.inner_text("#speed"), f"{kind}: still running without input: {g.inner_text('#speed')}"
+            if not phone:
+                g.mouse.move(*at(20, 10))
+            assert g.evaluate(pictures) == 0, f"{kind}: pictures while paused"
+        g.screenshot(path=OUT / f"{kind}-paused.png", full_page=True)
+        g.evaluate("pauseAfter = 180e3")
+        assert not g.is_visible("details pre"), "the licences are not closed"
+        g.focus("summary")
+        g.keyboard.press("Enter")
+        assert g.is_visible("details pre"), "Enter does not open the licences"
+        for holder in ("Frederic Cambus", "isis agora lovecruft", "The RustCrypto Project Developers", "dlmalloc-", "The Rust Project Developers", "GNU GENERAL PUBLIC LICENSE"):
+            assert holder in g.inner_text("details pre"), f"no licence notice for {holder}"
+        g.screenshot(path=OUT / f"{kind}-licences.png")
+        assert g.evaluate("document.documentElement.scrollWidth <= innerWidth"), "sideways scrolling with the licences open"
+        hide = lambda on: g.evaluate("""(on) => { Object.defineProperty(document, 'hidden', { value: on, configurable: true });
+          document.dispatchEvent(new Event('visibilitychange')); }""", on)
+        g.evaluate("pauseAfter = 800")  # started in a hidden tab: it waits, and goes on by itself
+        hide(True)
+        g.evaluate("boot()")
+        time.sleep(1.5)
+        assert look()[1] == 1, "the machine runs in a hidden tab"
+        g.evaluate("pauseAfter = 180e3")
+        hide(False)
+        until("home screen once the tab is shown", lambda s: s[1] > 3)
+        g.evaluate("fail('a test')")  # a stopped machine stays stopped, and keeps saying why
+        hide(True)
+        hide(False)
+        time.sleep(1.5)
+        assert "a test" in g.inner_text("#speed"), f"{kind}: the reason is gone: {g.inner_text('#speed')}"
         assert not errors, errors
         print(f"{kind:9} ok: home screen {boot:.1f} s after opening; tunnel drawn {frames:.0f} times/s; {speed} | after restart: {idle}")
     finally:
