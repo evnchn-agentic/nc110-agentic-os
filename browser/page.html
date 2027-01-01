@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NC110 agentic OS, running in this tab</title>
+<meta name="description" content="A bare-metal operating system for a 2011 netbook, booted by an x86-64 emulator inside the page.">
+<style>
+  :root { --desk: #c3cad4; --ink: #1b222c; --soft: #465262; --shell: #23272e; --cap: #363c46; --legend: #eef2f7; --blue: #79b8ff }
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; background: var(--desk); color: var(--ink); padding: clamp(12px, 3vw, 36px);
+    font: 17px/1.5 ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", Nunito, system-ui, sans-serif }
+  main { max-width: min(1064px, calc((100vh - 210px) * 1.707)); min-width: min(100%, 560px); margin: 0 auto }
+  h1 { font-size: clamp(22px, 3.4vw, 32px); line-height: 1.15; margin: 0 0 14px; font-weight: 700; text-wrap: balance }
+  .lid { background: var(--shell); border-radius: 14px 14px 4px 4px; padding: clamp(8px, 1.9%, 20px) }
+  canvas { display: block; width: 100%; aspect-ratio: 1024 / 600; background: #0d1117; touch-action: none; border-radius: 2px }
+  .deck { background: var(--shell); margin: 3px 0 0; border-radius: 4px 4px 18px 18px; padding: clamp(10px, 1.7%, 18px); display: flex; flex-wrap: wrap; gap: 8px }
+  button { font: inherit; font-size: 15px; line-height: 1.2; color: var(--legend); background: var(--cap); border: 0; border-radius: 6px; box-shadow: 0 2px 0 #14171b;
+    min-height: 48px; padding: 6px 14px; text-align: left; flex: 1 1 auto; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none }
+  button b { color: var(--blue); margin-right: .5em }
+  button:active, button.down { transform: translateY(2px); box-shadow: none }
+  a:focus-visible, button:focus-visible, canvas:focus-visible { outline: 3px solid #0a5bd0; outline-offset: 2px }
+  .deck button:focus-visible { outline-color: var(--blue) }
+  p { max-width: 68ch; margin: 18px 0 0 } p + p { margin-top: 10px }
+  #speed { color: var(--soft) } a { color: #0b4fae }
+  pre { background: var(--shell); color: var(--legend); padding: 14px; border-radius: 6px; overflow: auto; max-height: 40vh; font-size: 13px }
+  details { margin-top: 10px } summary { cursor: pointer } details pre { white-space: pre-wrap; overflow-wrap: anywhere }
+  @media (max-width: 560px) { .deck { display: grid; grid-template-columns: 1fr 1fr } [data-code=Escape] { grid-column: 1 / -1 } }
+</style>
+<main>
+  <h1>A 2011 netbook’s operating system, running in this tab</h1>
+  <div class="lid"><canvas id="screen" width="1024" height="600" tabindex="0" role="img" aria-label="The screen of the NC110 agentic OS"></canvas></div>
+  <div class="deck" id="deck">
+    <button data-code="KeyG"><b>G</b>Graphics</button>
+    <button data-code="Space"><b>Space</b>Next effect</button>
+    <button data-code="KeyD"><b>D</b>Demo</button>
+    <button data-code="KeyT"><b>T</b>Try it yourself</button>
+    <button data-code="KeyZ"><b>Z</b>Text size</button>
+    <button data-code="KeyR"><b>R</b>Restart</button>
+    <button data-code="Escape"><b>Esc</b>Go back</button>
+  </div>
+  <p id="speed" role="status">Starting…</p>
+  <p>These keys work on your keyboard too. The screen takes a mouse or a finger: tap the menu, draw in the demo, bend the graphics.</p>
+  <p>Built from the same source as the netbook’s kernel, with newer fixes the netbook has not had yet, and with the WiFi card’s firmware
+    left out. The page supplies the rest of the PC: processor, screen, keyboard, trackpad and clock. No network is connected, so WiFi and SSH find nothing here.</p>
+  <p><a href="https://github.com/evnchn-agentic/nc110-agentic-os">Source code and licences on GitHub</a></p>
+  <details><summary>Third-party licences</summary><pre tabindex="0">%NOTICES%</pre></details>
+  <pre id="log" hidden></pre>
+</main>
+<script type="text/plain" id="worker">
+let x, message = '', t0, last, ticks = 4, speed = 0, sent = 0, count = 0, countAt = 0, timer, running = false;
+// Where the kernel keeps its pointer (in 1/6 columns and 1/12 rows) and its number of columns and rows; build.py fills this in.
+const [PX, PY, COLS, ROWS] = %SYMBOLS%;
+let pointer, moved = -1000, moves = [];
+const pool = [new ArrayBuffer(1024 * 600 * 4), new ArrayBuffer(1024 * 600 * 4)];
+const soon = new MessageChannel();
+soon.port1.onmessage = () => tick();
+const text = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.message(), x.message_len()));
+
+function tick() {
+  if (!running) return;
+  let now = performance.now();
+  if (now - last > 500) t0 += now - last; // the tab or the computer slept: so did the netbook
+  const start = now, before = x.instructions(), until = now - t0 + 10;
+  x.sync(now - t0, Date.now() / 1000 - new Date().getTimezoneOffset() * 60, ticks);
+  if (now - moved > 300) pointer = [x.peek(PX), x.peek(PY)]; // earlier moves have arrived by now
+  while (moves.length) {
+    const [u, v, buttons] = moves[0], to = [Math.floor(u * x.peek(COLS) * 6), Math.floor(v * x.peek(ROWS) * 12)];
+    if (!x.mouse(to[0] - pointer[0], pointer[1] - to[1], buttons)) break;
+    [pointer, moved] = [to, now];
+    moves.shift();
+  }
+  let r;
+  do {
+    r = x.run(until, 1e6);
+    now = performance.now();
+  } while (r === 0 && now - start < 10 && x.guest_ms() < until);
+  last = now;
+  const n = x.instructions() - before;
+  if (n > 1e6) {
+    speed = speed ? speed * 0.9 + n / (now - start) * 0.1 : n / (now - start); // instructions per ms of running
+    ticks = Math.max(1, Math.round(1.66e6 / speed)); // the guest clock runs at 1.66 GHz, whatever this computer manages
+  }
+  count += n;
+  if (now - countAt > 1000) {
+    postMessage({ rate: count / (now - countAt) * 1000 });
+    [count, countAt] = [0, now];
+  }
+  // Between two frames if possible, so that no picture is half old and half new.
+  if (pool.length && (now - sent > 100 || now - sent >= 15 && (r === 1 || x.waiting()))) {
+    const p = x.screen_on() && x.screen();
+    if (p) {
+      const frame = pool.pop();
+      new Uint8Array(frame).set(new Uint8Array(x.memory.buffer, p, frame.byteLength));
+      postMessage({ frame }, [frame]);
+      sent = now;
+    }
+  }
+  if (r > 1) {
+    running = false;
+    const why = text();
+    x.take_serial();
+    return postMessage(r === 2 ? { reset: true } : { stopped: why, log: text() });
+  }
+  const ahead = x.guest_ms() - (now - t0);
+  if (r === 1 || ahead > 1) timer = setTimeout(tick, Math.max(1, ahead - 1)); else soon.port2.postMessage(0);
+}
+
+function go(on) {
+  if (on === running) return;
+  running = on;
+  clearTimeout(timer);
+  if (on) tick();
+}
+
+onmessage = ({ data }) => {
+  if (data.frame) pool.push(data.frame);
+  if (data.key) x?.key(data.key[0] < 256 ? data.key[0] : (x.key(0xE0), data.key[0] & 255));
+  if (data.mouse) {
+    if (moves.at(-1)?.[2] === data.mouse[2]) moves.pop(); // only the latest place matters, but every click counts
+    if (moves.length < 20) moves.push(data.mouse);
+  }
+  if ('on' in data && x) go(data.on);
+  if (data.wasm) {
+    const env = {
+      host_random: (p, n) => crypto.getRandomValues(new Uint8Array(x.memory.buffer, p, n)),
+      host_compile(p, n) {
+        const code = new Uint8Array(x.memory.buffer, p, n).slice(), table = x.__indirect_function_table;
+        const f = new WebAssembly.Instance(new WebAssembly.Module(code), { e: { m: x.memory, l: x.slow_load, s: x.slow_store } }).exports.f;
+        const slot = table.grow(1);
+        table.set(slot, f);
+        return slot;
+      },
+    };
+    x = new WebAssembly.Instance(new WebAssembly.Module(data.wasm), { env }).exports;
+    const p = x.kernel_buffer(data.kernel.byteLength); // this can move the memory, so it goes first
+    new Uint8Array(x.memory.buffer, p, data.kernel.byteLength).set(new Uint8Array(data.kernel));
+    if (!x.power_on()) return postMessage({ stopped: text(), log: '' });
+    t0 = last = countAt = performance.now();
+    go(data.start);
+  }
+};
+</script>
+<script>
+const $ = (id) => document.getElementById(id), screen_ = $('screen'), ctx = screen_.getContext('2d');
+const unpack = (b64) => new Response(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+const url = URL.createObjectURL(new Blob([$('worker').textContent], { type: 'text/javascript' }));
+let worker, files, frame, pauseAfter = 180e3, pauseTimer, paused = false;
+
+function fail(why, log = '') {
+  clearTimeout(pauseTimer);
+  if (worker) worker.onmessage = null;
+  worker = worker?.terminate();
+  $('speed').textContent = `The machine stopped: ${why}. Reload the page to start it again.`;
+  $('log').textContent = log;
+  $('log').hidden = !log;
+}
+const run = () => worker?.postMessage({ on: !document.hidden && !paused });
+// Left alone, the kernel shows its graphics and never stops, which drains a phone: pause the machine when nobody is there.
+function present(resume) {
+  if (!worker || paused && !resume) return;
+  clearTimeout(pauseTimer);
+  if (!document.hidden) pauseTimer = setTimeout(() => {
+    paused = true;
+    run();
+    $('speed').textContent = 'Paused after 3 minutes without input, to save power. Press a key, tap or click to go on.';
+  }, pauseAfter);
+  if (paused) {
+    paused = false;
+    run();
+  }
+}
+function boot() {
+  worker?.terminate();
+  frame = null;
+  ctx.clearRect(0, 0, 1024, 600);
+  worker = new Worker(url);
+  worker.onerror = (e) => fail(e.message || 'this browser could not run it');
+  worker.onmessage = ({ data }) => {
+    if (data.frame) {
+      if (!frame) requestAnimationFrame(() => {
+        if (!frame) return;
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(frame), 1024, 600), 0, 0);
+        worker?.postMessage({ frame }, [frame]);
+        frame = null;
+      });
+      else worker.postMessage({ frame }, [frame]); // not drawn yet: the newer one replaces it
+      frame = data.frame;
+    }
+    if (data.rate !== undefined && !paused) $('speed').textContent = data.rate < 2e7 ? 'Idle: the processor is asleep between keys.'
+      : `This tab is running ${Math.round(data.rate / 1e6)} million x86 instructions a second.`;
+    if (data.reset) boot();
+    if (data.stopped) fail(data.stopped, data.log);
+  };
+  worker.postMessage({ ...files, start: !document.hidden && !paused });
+  present();
+}
+
+// PC scancodes, set 1; 0x100 = with the E0 prefix
+const CODES = { Escape: 1, Minus: 12, Equal: 13, Backspace: 14, BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29, Semicolon: 39, Quote: 40, Backquote: 41,
+  ShiftLeft: 42, Backslash: 43, Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, Space: 57, CapsLock: 58,
+  ArrowUp: 0x148, ArrowDown: 0x150, ArrowLeft: 0x14B, ArrowRight: 0x14D, Home: 0x147, End: 0x14F, PageUp: 0x149, PageDown: 0x151, Delete: 0x153 };
+'1234567890'.split('').forEach((c, i) => CODES['Digit' + c] = 2 + i);
+[['QWERTYUIOP', 16], ['ASDFGHJKL', 30], ['ZXCVBNM', 44]].forEach(([row, at]) => [...row].forEach((c, i) => CODES['Key' + c] = at + i));
+const held = new Set();
+function send(code, up) {
+  if (up) held.delete(code); else held.add(code);
+  worker?.postMessage({ key: [CODES[code] | (up ? 0x80 : 0)] });
+  document.querySelector(`[data-code="${code}"]`)?.classList.toggle('down', !up);
+}
+let mouse = [0.5, 0.5, 0];
+const point = (u, v, buttons) => worker?.postMessage({ mouse: mouse = [u, v, buttons] });
+function releaseAll() { // the browser will not report these being let go
+  [...held].forEach((code) => send(code, true));
+  if (mouse[2]) point(mouse[0], mouse[1], 0);
+}
+
+for (const type of ['keydown', 'keyup']) addEventListener(type, (e) => {
+  const up = type === 'keyup';
+  if (!up && e.metaKey) releaseAll();
+  if (!CODES[e.code] || !up && (e.metaKey || e.ctrlKey || e.altKey)) return; // the browser's own shortcuts stay the browser's
+  if (up && !held.has(e.code)) return;
+  if (!up && e.target.closest(['Enter', 'Space'].includes(e.code) ? 'a, button, summary, pre' : 'pre')) return;
+  e.preventDefault();
+  send(e.code, up);
+});
+addEventListener('blur', releaseAll);
+for (const type of ['keydown', 'pointerdown', 'click']) addEventListener(type, () => present(true), true);
+addEventListener('pointermove', () => present());
+addEventListener('click', (e) => { // after a mouse or a finger, Space belongs to the machine again; after the keyboard, the focus stays
+  if (e.detail) e.target.closest('button, summary')?.blur();
+});
+$('deck').addEventListener('click', (e) => {
+  const code = e.target.closest('button')?.dataset.code;
+  if (code) { send(code); send(code, true); }
+});
+
+for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel']) screen_.addEventListener(type, (e) => {
+  if (type === 'pointerdown') try { screen_.setPointerCapture(e.pointerId); } catch {} // so a release outside is seen too
+  const r = screen_.getBoundingClientRect(), part = (v) => Math.min(Math.max(v, 0), 0.9999);
+  point(part((e.clientX - r.left) / r.width), part((e.clientY - r.top) / r.height), e.buttons & 7);
+});
+document.addEventListener('visibilitychange', () => {
+  run();
+  present();
+});
+
+if (!self.DecompressionStream) fail('this browser is too old (it needs DecompressionStream, in every major browser since 2023)');
+else Promise.all([unpack('%WASM%'), unpack('%KERNEL%')]).then(([wasm, kernel]) => { files = { wasm, kernel }; boot(); }, (e) => fail(e.message));
+</script>
+</html>
